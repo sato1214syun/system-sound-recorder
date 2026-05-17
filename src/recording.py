@@ -1,16 +1,19 @@
 """録音管理モジュール"""
 
+from __future__ import annotations
+
 import threading
 from pathlib import Path
-import numpy as np
-import soundcard as sc
-import soundfile as sf
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy as np
 
 
 class RecordingState:
     """録音状態を管理するクラス"""
 
-    def __init__(self, sample_rate: int = 48000):
+    def __init__(self, sample_rate: int = 16000):
         self.is_recording = False
         self.sample_rate = sample_rate
         self.recorded_data = {}
@@ -46,6 +49,9 @@ class RecordingManager:
     def record_microphone(self):
         """マイク入力を録音"""
         try:
+            import numpy as np
+            import soundcard as sc
+
             mic_device = sc.default_microphone()
             with mic_device.recorder(samplerate=self.state.sample_rate) as mic:
                 data = []
@@ -64,6 +70,9 @@ class RecordingManager:
     def record_speaker_loopback(self):
         """スピーカーループバック音声を録音"""
         try:
+            import numpy as np
+            import soundcard as sc
+
             speaker_id = sc.default_speaker().name
             speaker_mic = sc.get_microphone(speaker_id, include_loopback=True)
             with speaker_mic.recorder(samplerate=self.state.sample_rate) as recorder:
@@ -103,6 +112,9 @@ class RecordingManager:
             mic_gain: マイク入力のゲイン（倍率、デフォルト2.0）
         """
         """音声を合成して保存"""
+        import numpy as np
+        import soundfile as sf
+
         if not self.state.has_both():
             raise ValueError("マイクまたはスピーカーの録音に失敗しました")
 

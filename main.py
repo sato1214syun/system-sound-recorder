@@ -1,10 +1,10 @@
-"""システム音声録音器 - エントリーポイント"""
+"""システム音声録音器 - エントリーポイント."""
 
 from src.ui import RecordingApp
 
 
-def main():
-    """メインアプリケーション"""
+def main() -> None:
+    """メインアプリケーション."""
     app = RecordingApp()
     app.run()
 
