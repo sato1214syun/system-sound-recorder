@@ -1,5 +1,6 @@
 """WhisperXを使った文字起こしモジュール."""
 
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -9,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import soundfile as sf
+import torch
 import whisperx
 from faster_whisper.utils import _MODELS
 from huggingface_hub import snapshot_download
@@ -71,6 +73,14 @@ class TranscriptionManager:
         if self.result_callback:
             self.result_callback("progress", {"percent": percent, "message": message})
 
+    def _ensure_ffmpeg_available(self) -> None:
+        """Ffmpeg 実行ファイルの存在を確認する."""
+        if shutil.which("ffmpeg"):
+            return
+
+        msg = "ffmpeg が見つかりません。Windows の PATH に ffmpeg を追加してください。"
+        raise FileNotFoundError(msg)
+
     def _download_model(self, model_name: str, model_dir: Path) -> None:
         """WhisperX が使う変換済みモデルをダウンロードする."""
         repo_id = _MODELS.get(model_name)
@@ -103,6 +113,7 @@ class TranscriptionManager:
                 ],
                 local_files_only=False,
                 tqdm_class=_DownloadProgressTqdm,
+                local_dir_use_symlinks=False,
             )
         finally:
             _DownloadProgressTqdm.set_progress_callback(None)
@@ -152,21 +163,48 @@ class TranscriptionManager:
             self._notify_progress(15, "aiモデルをロード中")
 
             # モデルをロード
+            model_name = "large-v3-turbo"
             model_dir = Path("./models")
             model_dir.mkdir(exist_ok=True)
-            self._download_model("large-v3", model_dir)
-            model = whisperx.load_model(
-                "large-v3-turbo",
-                device="cpu",
-                compute_type="float32",
-                download_root=model_dir,
-                local_files_only=False,
+            self._download_model(model_name, model_dir)
+
+            # 環境に応じて推論デバイスを自動選択する。
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+            compute_type = "float16" if device == "cuda" else "int8"
+            self._notify_progress(
+                25, f"モデルをロード中 (device={device}, compute_type={compute_type})"
             )
+
+            try:
+                model = whisperx.load_model(
+                    model_name,
+                    device=device,
+                    compute_type=compute_type,
+                    download_root=model_dir,
+                    local_files_only=False,
+                )
+            except Exception:
+                if device != "cpu":
+                    self._notify_progress(
+                        25, "GPU初期化に失敗したためCPUへ切り替えます"
+                    )
+                    model = whisperx.load_model(
+                        model_name,
+                        device="cpu",
+                        compute_type="int8",
+                        download_root=model_dir,
+                        local_files_only=False,
+                    )
+                else:
+                    raise
             self._notify_progress(30, "モデルの準備が完了")
 
             if self.result_callback:
                 self.result_callback("status", "🎙️ 文字起こし処理中(3/5)...")
             self._notify_progress(35, "音声ファイルを変換中")
+
+            # WhisperX の音声読み込みは ffmpeg に依存するため事前に確認する。
+            self._ensure_ffmpeg_available()
 
             def progress_callback(percent: float) -> None:
                 self._notify_progress(int(percent), "文字起こしを実行中")
@@ -176,9 +214,7 @@ class TranscriptionManager:
             self._notify_progress(1, "文字起こし中")
 
             # 文字起こし実行
-            result = model.transcribe(
-                file_path, progress_callback=progress_callback
-            )
+            result = model.transcribe(file_path, progress_callback=progress_callback)
             self._notify_progress(80, "文字起こし結果を受信")
 
             if self.result_callback:
@@ -204,6 +240,12 @@ class TranscriptionManager:
             if self.result_callback:
                 self.result_callback("transcription", transcript)
 
+        except FileNotFoundError as e:
+            if self.error_callback:
+                self.error_callback(
+                    "文字起こしエラー",
+                    f"{e}\n対処: ffmpeg をインストールし、PATH を通してから再実行してください。",
+                )
         except Exception as e:
             if self.error_callback:
                 self.error_callback("文字起こしエラー", str(e))

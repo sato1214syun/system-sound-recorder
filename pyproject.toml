@@ -9,4 +9,19 @@ dependencies = [
     "soundfile>=0.13.1",
     "textual>=8.2.6",
     "whisperX>=3.8.5",
+    "torch==2.8.0",
+    "torchvision==0.23.0",
 ]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu128" },
+]
+torchvision = [
+    { index = "pytorch-cu128" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

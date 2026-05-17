@@ -1,5 +1,6 @@
 """Textual UIモジュール."""
 
+import threading
 import time
 import tkinter as tk
 from pathlib import Path
@@ -94,6 +95,7 @@ class RecordingApp(App):
         self._transcription_status_timer = None
         self._progress_frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
         self._progress_frame_index = 0
+        self._last_transcription_display: str | None = None  # 最後に表示したステータス
 
         # 録音管理の初期化 (録音は16kHzで行う).
         self.recording_state = RecordingState(sample_rate=16000)
@@ -160,6 +162,12 @@ class RecordingApp(App):
 
     def action_browse_file(self) -> None:
         """ファイル参照ダイアログを開く."""
+        # 別スレッドでtkinterダイアログを実行（Textualのイベントループをブロックしない）
+        thread = threading.Thread(target=self._open_file_dialog, daemon=True)
+        thread.start()
+
+    def _open_file_dialog(self) -> None:
+        """別スレッドでファイル参照ダイアログを実行."""
         root = tk.Tk()
         root.withdraw()  # ウィンドウを非表示
 
@@ -182,14 +190,21 @@ class RecordingApp(App):
                 current_name = "combined_audio.wav"
 
             self.output_path = str(Path(selected_dir) / current_name)
-            self.query_one("#file_path", Input).value = self.output_path
-            self.query_one("#status_display", Static).update(
-                f"✅ 保存先を選択: {Path(self.output_path).parent}"
-            )
+            # TextualのUIスレッドセーフに更新
+            self.call_from_thread(self._update_file_path_display, self.output_path)
         else:
-            self.query_one("#status_display", Static).update(
-                "ファイル選択: キャンセルされました"
+            self.call_from_thread(
+                lambda: self.query_one("#status_display", Static).update(
+                    "ファイル選択: キャンセルされました"
+                )
             )
+
+    def _update_file_path_display(self, path: str) -> None:
+        """ファイルパス表示を更新（Textualスレッドセーフ）."""
+        self.query_one("#file_path", Input).value = path
+        self.query_one("#status_display", Static).update(
+            f"✅ 保存先を選択: {Path(path).parent}"
+        )
 
     def action_start_recording(self) -> None:
         """録音を開始."""
@@ -201,12 +216,27 @@ class RecordingApp(App):
         if current_output:
             self.output_path = current_output
 
+        # 上書き確認を別スレッドで実行
+        thread = threading.Thread(
+            target=self._start_recording_if_confirmed,
+            daemon=True,
+        )
+        thread.start()
+
+    def _start_recording_if_confirmed(self) -> None:
+        """上書き確認後に録音を開始（別スレッド）."""
         if not self._confirm_overwrite_if_exists(self.output_path, "録音"):
-            self.query_one("#status_display", Static).update(
-                "録音開始: キャンセルされました"
+            self.call_from_thread(
+                lambda: self.query_one("#status_display", Static).update(
+                    "録音開始: キャンセルされました"
+                )
             )
             return
 
+        self.call_from_thread(self._perform_start_recording)
+
+    def _perform_start_recording(self) -> None:
+        """実際に録音を開始する処理."""
         # UI更新
         self.query_one("#start_btn", Button).disabled = True
         self.query_one("#stop_btn", Button).disabled = False
@@ -263,10 +293,11 @@ class RecordingApp(App):
         self.query_one("#transcribe_btn", Button).disabled = False
 
     def _update_transcription_status_tick(self) -> None:
-        """文字起こし中の経過ステータスを更新."""
+        """文字起こし中の経過ステータスを更新（条件付き）."""
         if not self.transcription_manager.is_transcribing:
             return
 
+        # 表示内容を生成
         elapsed_sec = 0.0
         if self.transcription_started_at is not None:
             elapsed_sec = time.monotonic() - self.transcription_started_at
@@ -276,22 +307,15 @@ class RecordingApp(App):
             self._progress_frames
         )
 
-        self.query_one("#status_display", Static).update(
+        display_text = (
             f"{frame} 文字起こし中: {self.transcription_stage} ({self.transcription_progress}%) "
             f"経過 {elapsed_sec:.1f}秒"
         )
 
-    def _render_transcription_status(self) -> None:
-        """現在の進捗状態をステータス欄へ反映する."""
-        elapsed_sec = 0.0
-        if self.transcription_started_at is not None:
-            elapsed_sec = time.monotonic() - self.transcription_started_at
-
-        frame = self._progress_frames[self._progress_frame_index]
-        self.query_one("#status_display", Static).update(
-            f"{frame} 文字起こし中: {self.transcription_stage} ({self.transcription_progress}%) "
-            f"経過 {elapsed_sec:.1f}秒"
-        )
+        # 前回表示と異なる場合のみ更新（不要なUI再描画を避ける）
+        if display_text != self._last_transcription_display:
+            self._last_transcription_display = display_text
+            self.query_one("#status_display", Static).update(display_text)
 
     def _confirm_overwrite_if_exists(self, target_path: str, action_name: str) -> bool:
         """既存ファイルがある場合に上書き確認を行う."""
@@ -333,14 +357,30 @@ class RecordingApp(App):
             self.output_path = current_output
 
         transcription_output_path = self._get_transcription_output_path()
+        # 上書き確認を別スレッドで実行
+        thread = threading.Thread(
+            target=self._transcribe_if_confirmed,
+            args=(str(transcription_output_path),),
+            daemon=True,
+        )
+        thread.start()
+
+    def _transcribe_if_confirmed(self, transcription_output_path: str) -> None:
+        """上書き確認後に文字起こしを実行（別スレッド）."""
         if not self._confirm_overwrite_if_exists(
-            str(transcription_output_path), "文字起こし"
+            transcription_output_path, "文字起こし"
         ):
-            self.query_one("#status_display", Static).update(
-                "文字起こし開始: キャンセルされました"
+            self.call_from_thread(
+                lambda: self.query_one("#status_display", Static).update(
+                    "文字起こし開始: キャンセルされました"
+                )
             )
             return
 
+        self.call_from_thread(self._perform_transcribe_audio)
+
+    def _perform_transcribe_audio(self) -> None:
+        """実際に文字起こしを開始する処理."""
         file_path = self.output_path
 
         # UI更新
@@ -367,14 +407,12 @@ class RecordingApp(App):
         if result_type == "status":
             # ステータス更新
             self.transcription_stage = str(content).replace("...", "")
-            self._render_transcription_status()
         elif result_type == "progress":
             if isinstance(content, dict):
                 self.transcription_progress = int(content.get("percent", 0))
                 self.transcription_stage = str(
                     content.get("message", self.transcription_stage)
                 )
-                self._render_transcription_status()
         elif result_type == "transcription":
             # 文字起こし完了
             if self._transcription_status_timer:

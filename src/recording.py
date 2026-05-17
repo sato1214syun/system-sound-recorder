@@ -1,4 +1,4 @@
-"""録音管理モジュール"""
+"""録音管理モジュール."""
 
 from __future__ import annotations
 
@@ -6,52 +6,53 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
+import soundcard as sc
+import soundfile as sf
+
 if TYPE_CHECKING:
-    import numpy as np
+    from collections.abc import Callable
 
 
 class RecordingState:
-    """録音状態を管理するクラス"""
+    """録音状態を管理するクラス."""
 
-    def __init__(self, sample_rate: int = 16000):
+    def __init__(self, sample_rate: int = 16000) -> None:
         self.is_recording = False
         self.sample_rate = sample_rate
         self.recorded_data = {}
 
-    def reset(self):
-        """状態をリセット"""
+    def reset(self) -> None:
+        """状態をリセット."""
         self.recorded_data = {}
 
-    def set_data(self, key: str, data: np.ndarray):
-        """データを設定"""
+    def set_data(self, key: str, data: np.ndarray) -> None:
+        """データを設定."""
         self.recorded_data[key] = data
 
     def get_data(self, key: str) -> np.ndarray | None:
-        """データを取得"""
+        """データを取得."""
         return self.recorded_data.get(key)
 
     def has_both(self) -> bool:
-        """マイクとスピーカーの両方のデータがあるか"""
+        """マイクとスピーカーの両方のデータがあるか."""
         return "mic" in self.recorded_data and "speaker" in self.recorded_data
 
 
 class RecordingManager:
-    """録音を管理するクラス"""
+    """録音を管理するクラス."""
 
-    def __init__(self, state: RecordingState):
+    def __init__(self, state: RecordingState) -> None:
         self.state = state
         self.error_callback = None
 
-    def set_error_callback(self, callback):
-        """エラーコールバックを設定"""
+    def set_error_callback(self, callback: Callable) -> None:
+        """エラーコールバックを設定."""
         self.error_callback = callback
 
-    def record_microphone(self):
-        """マイク入力を録音"""
+    def record_microphone(self) -> None:
+        """マイク入力を録音."""
         try:
-            import numpy as np
-            import soundcard as sc
-
             mic_device = sc.default_microphone()
             with mic_device.recorder(samplerate=self.state.sample_rate) as mic:
                 data = []
@@ -67,12 +68,9 @@ class RecordingManager:
             if self.error_callback:
                 self.error_callback("マイクエラー", str(e))
 
-    def record_speaker_loopback(self):
-        """スピーカーループバック音声を録音"""
+    def record_speaker_loopback(self) -> None:
+        """スピーカーループバック音声を録音."""
         try:
-            import numpy as np
-            import soundcard as sc
-
             speaker_id = sc.default_speaker().name
             speaker_mic = sc.get_microphone(speaker_id, include_loopback=True)
             with speaker_mic.recorder(samplerate=self.state.sample_rate) as recorder:
@@ -87,8 +85,8 @@ class RecordingManager:
             if self.error_callback:
                 self.error_callback("スピーカーエラー", str(e))
 
-    def start_recording(self):
-        """録音を開始"""
+    def start_recording(self) -> None:
+        """録音を開始."""
         self.state.is_recording = True
         self.state.reset()
 
@@ -100,23 +98,22 @@ class RecordingManager:
         thread_mic.start()
         thread_speaker.start()
 
-    def stop_recording(self):
-        """録音を停止"""
+    def stop_recording(self) -> None:
+        """録音を停止."""
         self.state.is_recording = False
 
     def save_combined_audio(self, output_path: str, mic_gain: float = 2.0) -> str:
-        """音声を合成して保存
+        """音声を合成して保存.
 
         Args:
             output_path: 出力ファイルパス
-            mic_gain: マイク入力のゲイン（倍率、デフォルト2.0）
+            mic_gain: マイク入力のゲイン(倍率、デフォルト2.0)
         """
         """音声を合成して保存"""
-        import numpy as np
-        import soundfile as sf
 
         if not self.state.has_both():
-            raise ValueError("マイクまたはスピーカーの録音に失敗しました")
+            msg = "マイクまたはスピーカーの録音に失敗しました"
+            raise ValueError(msg)
 
         mic_data = self.state.get_data("mic")
         speaker_data = self.state.get_data("speaker")

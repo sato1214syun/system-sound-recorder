@@ -1,6 +1,6 @@
-"""システム音声録音器パッケージ"""
+"""システム音声録音器パッケージ."""
 
-from .recording import RecordingState, RecordingManager
+from .recording import RecordingManager, RecordingState
 from .ui import RecordingApp
 
-__all__ = ["RecordingState", "RecordingManager", "RecordingApp"]
+__all__ = ["RecordingApp", "RecordingManager", "RecordingState"]
